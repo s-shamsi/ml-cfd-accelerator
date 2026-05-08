@@ -1,0 +1,120 @@
+# ml-cfd-accelerator default configuration
+# Reference: TUM DI-Lab 2021, Bar-Sinai et al. PNAS 2019, Margenberg et al. 2021
+
+# ---------------------------------------------------------------------------
+# Solver (Stable Fluids, 2D incompressible Navier-Stokes)
+# TUM DI-Lab §5.3
+# ---------------------------------------------------------------------------
+solver:
+  nx: 1232             # Grid width  (1 mm resolution → 1232 cells, TUM §5.1)
+  ny: 620              # Grid height
+  dx: 0.001            # Cell size (m)
+  nu: 1.0e-5           # Kinematic viscosity of air (m²/s)
+  dt: 1.0e-4           # Time step (s) — satisfies CFL at v_max≈2.5 m/s
+  T_steps: 500         # Steps to reach steady state (TUM §5.3)
+  inflow_velocities:   # 4 inlet velocities used in TUM dataset (m/s)
+    - 0.625
+    - 1.250
+    - 1.875
+    - 2.500
+
+# ---------------------------------------------------------------------------
+# Correction models
+# TUM DI-Lab §3.3, §6.1
+# ---------------------------------------------------------------------------
+model:
+  type: eff_visc       # eff_visc | residual | combined
+  kernel_size: 3       # Spatial kernel (TUM §6.1 recommends k=3)
+  n_features: 32       # Feature channels per layer
+  n_hidden_layers: 3   # Number of 1×1 conv hidden layers
+  activation: relu
+
+  # Effective viscosity model
+  eff_visc:
+    nu0: 1.0e-5        # Base kinematic viscosity (matches solver.nu)
+    softplus: true     # Enforce positive nu_theta via softplus
+
+  # Residual force model
+  residual:
+    output_channels: 2 # [fx, fy]
+
+# ---------------------------------------------------------------------------
+# Training (solver-in-the-loop)
+# TUM DI-Lab §7
+# ---------------------------------------------------------------------------
+training:
+  n_epochs: 50
+  batch_size: 8
+  learning_rate: 1.0e-4
+  adam_beta1: 0.9
+  adam_beta2: 0.999
+  adam_eps: 1.0e-8
+
+  # Solver-in-the-loop settings
+  rollout_steps: 10    # T steps per training sample (curriculum: start low)
+  curriculum:
+    enabled: true
+    start_steps: 5
+    increment: 5       # Increase every N epochs
+    max_steps: 50
+
+  gradient_clip: 1.0   # Global gradient norm clip (TUM §9)
+
+  # Loss weighting
+  loss:
+    type: mse          # mse | mae
+    use_mask: true     # Exclude obstacle cells from loss
+
+# ---------------------------------------------------------------------------
+# Data (WLS interpolation from STAR-CCM+ unstructured grids)
+# TUM DI-Lab §4, §5
+# ---------------------------------------------------------------------------
+data:
+  wls:
+    sigma: 1.0         # Gaussian weight bandwidth (best from grid search, TUM Appendix E)
+    degree: 2          # Polynomial degree for WLS basis
+    n_neighbours: 20   # k-NN for WLS neighbourhood
+
+  # Nozzle geometry parameters (TUM §4.1)
+  # Each design has 5 floats: B (constriction), C,D (slopes), E,F (throat bounds)
+  nozzle:
+    B_range: [0.1, 0.5]
+    C_range: [0.1, 0.4]
+    D_range: [0.1, 0.4]
+    E_range: [0.2, 0.4]
+    F_range: [0.6, 0.8]
+
+# ---------------------------------------------------------------------------
+# Bar-Sinai DDD (1D experiments)
+# Bar-Sinai et al. PNAS 2019
+# ---------------------------------------------------------------------------
+ddd:
+  equation: burgers    # burgers | ks
+  N_coarse: 32
+  N_fine: 256
+  stencil_width: 3
+  eta: 0.01            # Viscosity for Burgers equation
+  n_train_snapshots: 200
+  epochs: 100
+  lr: 1.0e-3
+
+# ---------------------------------------------------------------------------
+# DNN-MG (multigrid + GRU correction)
+# Margenberg et al. arXiv:2008.11520
+# ---------------------------------------------------------------------------
+dnn_mg:
+  coarse_factor: 2     # Coarsening ratio per level
+  n_levels: 2          # Multigrid V-cycle levels
+  gru:
+    hidden_size: 32
+    patch_size: 5
+    stride: 1
+
+# ---------------------------------------------------------------------------
+# Outputs
+# ---------------------------------------------------------------------------
+outputs:
+  dir: outputs/
+  save_plots: true
+  plot_every: 10       # Save plot every N epochs
+  checkpoint_every: 5  # Save model weights every N epochs
